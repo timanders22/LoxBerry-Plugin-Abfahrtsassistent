@@ -1,9 +1,13 @@
 <?php
 /**
  * Abfahrts-Assistent - Admin-Oberflaeche
- * Reiter: Einstellungen | MQTT | Einbindung in Loxone | Test | Logdateien
+ * Reiter: Einstellungen | Schaubild | MQTT | Einbindung in Loxone | Test | Logdateien
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('cal_idx' => 1, 'cal_loeschen' => 1, 'cal_name' => 1, 'cal_url' => 1, 'ob_adresse' => 1, 'ob_muster' => 1,
+    'quiet_from' => 1, 'quiet_on' => 1, 'quiet_to' => 1, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1,
+    'tts_ziel_loeschen' => 1, 'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 // display_errors bleibt aus. In einer ausgelieferten Fassung zeigt es dem
 // Bediener Dateipfade und Meldungen, mit denen er nichts anfangen kann - unter
@@ -446,7 +450,7 @@ function abf_upload_grenze_text()
 
 /* Drei Stellen gehoeren immer zusammen: Reiterleiste, Bereich (sm-seite mit
    gleicher id) und diese Positivliste. */
-$abf_muster = '/^tab-(settings|mqtt|loxone|test|log)$/';
+$abf_muster = '/^tab-(settings|schaubild|mqtt|loxone|test|log)\z/';
 $abf_methode = isset($_SERVER['REQUEST_METHOD']) ? (string) $_SERVER['REQUEST_METHOD'] : 'GET';
 $abf_post = ($abf_methode === 'POST');
 $active_tab = ($abf_post && isset($_POST['activetab']) && is_string($_POST['activetab'])
@@ -1137,12 +1141,20 @@ if ($abf_post && sicherung_lade_eingang($_POST) !== '') {
     abf_umleiten($data_dir, $active_tab, array());
 }
 
+$abf_sb = require __DIR__ . '/schaubild_linie.php';
+$abf_sb_felder = '<input data-role="none" type="hidden" name="formtoken" value="' . e(abf_formtoken($abfcfg)) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if ($abf_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($abf_sb_ok, $abf_sb_satz) = schaubild_absenden($abf_sb, $_POST);
+    abf_umleiten($data_dir, 'tab-schaubild', array($abf_sb_ok ? 'meldung' : 'fehler' => $abf_sb_satz));
+}
+
 /* Ein POST, den kein Handler kannte (Knopf ohne Namen): trotzdem umleiten,
  * damit der Browser nichts erneut sendet. */
 if ($abf_post) {
     abf_umleiten($data_dir, $active_tab, array());
 }
 
+schaubild_abruf($abf_sb, $abf_sb_felder);
 /* ---------- GET: das Ergebnis des vorigen Absendens ---------- */
 $abf_flash = abf_flash_lesen($data_dir);
 if (!empty($abf_flash['tab']) && is_string($abf_flash['tab']) && preg_match($abf_muster, $abf_flash['tab'])
@@ -1243,6 +1255,14 @@ if ($use_frame) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1415,6 +1435,7 @@ $abf_k_ok = abfahrt_ok_wirksam($abf_k_st);
          QUELLTEXT. */ ?>
 <div class="sm-tabs">
     <a class="sm-tab<?= $active_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings"><?= e(abfahrt_t('REITER.EINSTELLUNGEN')) ?></a>
+    <a class="sm-tab<?= $active_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild" href="index.php?form=schaubild"><?= e(abfahrt_t('SCHAUBILD.REITER')) ?></a>
     <a class="sm-tab<?= $active_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt" href="index.php?form=mqtt">MQTT</a>
     <a class="sm-tab<?= $active_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone" href="index.php?form=loxone"><?= e(abfahrt_t('REITER.LOXONE')) ?></a>
     <a class="sm-tab<?= $active_tab === 'tab-test' ? ' sm-active' : '' ?>" data-ziel="tab-test" href="index.php?form=test"><?= e(abfahrt_t('REITER.TEST')) ?></a>
@@ -1696,6 +1717,12 @@ if ($abf_sich_warn) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="abfahrt_zurueck" value="1"><?= e(abfahrt_t('TEXT.K_ZURUECK')) ?></button>
   </form>
 </div>
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $active_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= e(abfahrt_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($abf_sb, $abf_sb_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -2052,6 +2079,8 @@ foreach ($abf_namen as $abf_nz) {
 $abf_pr = abfahrt_pruefungen($abfcfg, array('quelle' => (string) @file_get_contents(__FILE__),
                                             'muster' => $abf_muster,     // U6
                                             'test_offen' => ($active_tab === 'tab-test')));     // Ansage-2
+list($abf_sb_ok, $abf_sb_satz) = schaubild_pruefzeile($abf_sb);
+$abf_pr[] = array($abf_sb_ok ? 1 : 0, abfahrt_t('SCHAUBILD.PRUEFUNG'), e($abf_sb_satz));
 $abf_zahl = array(1 => 0, 0 => 0, -1 => 0);
 foreach ($abf_pr as $abf_z) { $abf_zahl[$abf_z[0] === 1 ? 1 : ($abf_z[0] === 0 ? 0 : -1)]++; }
 /* Drei Zahlen, und die Farbe folgt dem schlechtesten Punkt. Bis 1.6.9 zaehlte
@@ -2258,6 +2287,7 @@ document.getElementById('ansage_mode').form.addEventListener('invalid', function
     activate(<?= json_encode($active_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($use_frame) {
     LBWeb::lbfooter();

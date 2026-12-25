@@ -31,6 +31,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * sichern" und "Einstellungen zurueckspielen" verhalten sich in allen Plugins des Hauses gleich. Liegt neben
  * dieser Datei und schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.6.48, Regeln/07)
 
 
@@ -323,6 +324,7 @@ function abfahrt_vorgaben()
     'ansage_tafel_namen' => '',
     // 1.6.48: Meldungen an SignalBot (gemeinsames Modul meldung.php), ab Werk aus
     'meldung' => meld_vorgaben(abfahrt_meld_anlaesse(), abfahrt_meld_haken_vorgabe()),
+    'schaubild' => schaubild_vorgaben(),
     // Alle MQTT-Werte erneut senden, auch wenn sie sich nicht geaendert
     // haben - damit ein Miniserver nach einem Neustart nicht mit leeren
     // Eingaengen dasteht. 0 = aus.
@@ -1029,48 +1031,6 @@ function abfahrt_ansage_regeln($cfg = null)
     return $p === null ? ansage_regeln_vorgaben() : $p;
 }
 
-/** Die Warteliste unter einer Dateisperre aendern: $fn(Liste) -> array(neue Liste, Ergebnis). */
-function abfahrt_ansage_warte($fn)
-{
-    $d = abfahrt_tmpdir();
-    if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
-    $alt = json_decode((string) stream_get_contents($h), true);
-    list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
-    fclose($h);
-    @chmod($f, 0600);
-    return $erg;
-}
-
-/**
- * Anlaesse hinlegen und den Sender starten; wartet auf nichts. $l: Eintraege fuer ansage_regel_sprechen() (schluessel, text, dringend,
- * sperre_min, nur_nach). Die Schale schliesst vor dem exec jede Deskriptor-Nummer ueber 2, sonst erbte der Sender die Sperren des Rufers.
- */
-function abfahrt_ansage_legen(array $l, $jetzt = null)
-{
-    if (!$l) { return 'nichts'; }
-    $jetzt = $jetzt === null ? time() : (int) $jetzt;
-    abfahrt_ansage_warte(function ($alt) use ($l, $jetzt) {
-        foreach ($l as $e) { $alt[] = $e + array('zeit' => $jetzt); }
-        return array(array_slice($alt, -50), null);
-    });
-    $php = (defined('PHP_BINARY') && PHP_BINARY !== '' && is_executable(PHP_BINARY) && stripos(basename(PHP_BINARY), 'php') === 0 && stripos(basename(PHP_BINARY), 'fpm') === false) ? PHP_BINARY : 'php';
-    $befehl = 'for f in /proc/$$/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] 2>/dev/null && eval "exec $n>&-"; done; '
-            . 'exec ' . escapeshellarg($php) . ' -r ' . escapeshellarg('chdir(dirname($argv[1])); $_SERVER["SCRIPT_FILENAME"] = $_SERVER["PHP_SELF"] = $argv[1]; require $argv[1]; abfahrt_ansage_senden();') . ' -- ' . escapeshellarg(__FILE__);
-    $aus = array();
-    $rc = 1;
-    @exec('bash -c ' . escapeshellarg($befehl) . ' </dev/null >/dev/null 2>&1 &', $aus, $rc);
-    return $rc === 0 ? 'gestartet' : 'kein_start';
-}
-
 /** Das Sprechtoken aus Alexa-NG und Chromecast4lox uebernehmen (Stamm 1.3.1). Schreibt NUR bei einer Aenderung, nennt nie das Token. */
 function abfahrt_ansage_token_pflegen($cfg = null)
 {
@@ -1164,43 +1124,6 @@ function abfahrt_ansage_direkt($text, array $e = array(), $tts = null)
         return array('stand' => -1, 'kennung' => 'SCHALTER', 'art' => isset($t['mode']) ? (string) $t['mode'] : '-', 'http' => 0, 'zeile' => '', 'zeichen' => 0);
     }
     return ansage_sprechen((string) $text, $t, $k);
-}
-
-/**
- * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
- * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
- */
-function abfahrt_ansage_senden($jetzt = null)
-{
-    $d = abfahrt_tmpdir();
-    if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
-    if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
-    $erg = 'nichts';
-    $l = abfahrt_ansage_warte(function ($alt) { return array(array(), $alt); });
-    $jetzt = $jetzt === null ? time() : (int) $jetzt;
-    $frisch = array();
-    foreach (is_array($l) ? $l : array() as $e) {
-        if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= ABFAHRT_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
-    }
-    if ($frisch) {
-        $conf = abfahrt_config();
-        abfahrt_ansage_token_pflegen($conf);
-        $conf = abfahrt_config();
-        $a = ansage_regel_sprechen($frisch, abfahrt_tts($conf), abfahrt_ansage_regeln($conf), abfahrt_ansage_k());
-        $erg = $a['regel'] !== '' ? $a['regel'] : 'gesprochen';
-        if ($a['r'] !== null) {
-            $merk = $d . '/ansage_lage.txt';
-            $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
-            if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { abfahrt_log('Ansage: ' . ansage_regel_kurz($a)); }
-            @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
-            abfahrt_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
-        }
-    }
-    flock($fh, LOCK_UN);
-    fclose($fh);
-    return $erg;
 }
 
 /** Der Block tts (1.6.35: fuer die Bausteine aus dem Stamm). */
@@ -6840,6 +6763,7 @@ function abfahrt_sicherung_beschreibung()
                              ? sprintf(abfahrt_t('TEXT.SICH_WERT'), 'tts', abfahrt_grund_text($g)) : '';
                      }),
         'meldung' => meld_sicherung_knoten(abfahrt_meld_anlaesse(), abfahrt_meld_k()),     // 1.6.48
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'abfahrt_t')),
     );
     /* Jeder Schluessel: fehlt er in der Datei, behaelt er seinen geltenden Wert (wie seit 05.09.2026); nach
      * bestandener Pruefung gilt die Normalform von abfahrt_wert_pruefen() (wie bis 1.6.40). */
@@ -7034,6 +6958,10 @@ function abfahrt_wert_pruefen($schluessel, $wert, &$grund = '')
         case 'meldung':     // 1.6.48: Block der Meldungen an SignalBot (gemeinsames Modul meldung.php)
             $f = meld_block_pruefen($wert, abfahrt_meld_anlaesse());
             if ($f) { $grund = meld_beanstandung_text($f[0], abfahrt_meld_k()); return null; }
+            return $wert;
+        case 'schaubild':
+            $f = schaubild_block_pruefen($wert);
+            if ($f) { $grund = schaubild_t($f[0], array('t' => 'abfahrt_t')); return null; }
             return $wert;
         case 'ansage_tafel_namen':
             if (!ansage_tafel_namen_ok($wert)) { $grund = 'TEXT_ZEICHEN'; return null; }

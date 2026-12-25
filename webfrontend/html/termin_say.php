@@ -31,6 +31,8 @@
  * denn force umgeht die Ruhezeiten.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 require_once __DIR__ . '/abfahrt_lib.php';
 header('Content-Type: text/plain; charset=utf-8');
 
@@ -76,6 +78,7 @@ if (abfahrt_schalter('selftest')) {
  * Selbsttest. Bis 1.6.29 stand der Rumpf in dieser Datei; Begruendungen der einzelnen Pruefungen stehen jetzt dort. */
 $abf_erg = abfahrt_ansage_ausfuehren('http', abfahrt_schalter('force'), isset($_GET['text']) ? $_GET['text'] : null,
                                      abfahrt_schalter('debug'), $abfcfg);
+schaubild_band_merken('http', 'ansage', abfahrt_schalter('force') ? 'force' : '1', $abf_erg['ok'], $abf_erg['grund']);
 if ($abf_erg['http'] !== 200) {
     http_response_code($abf_erg['http']);
 }
