@@ -33,6 +33,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.6.48, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 
 
 /* Den LoxBerry-Wurzelordner ohne festen Systempfad bestimmen.
@@ -1490,6 +1491,7 @@ function abfahrt_log($msg, $anlegen = true) {
  * sie dann auch nach stderr), sonst false.
  */
 function abfahrt_log_gedrosselt($schluessel, $msg, $sekunden) {
+    if (defined('ABFAHRT_HEALTHCHECK')) { return false; }
     $tmp = abfahrt_tmpdir(false);
     if (!is_dir($tmp)) { return false; }
     $merker = $tmp . '/drossel_' . md5((string) $schluessel);
@@ -3533,7 +3535,7 @@ function abfahrt_mqtt_zustand() {
     if (!isset($d['Mqtt'])) { return $aus; }
     $aus['gefunden'] = true;
     $aus['udpport'] = isset($d['Mqtt']['Udpinport']) ? (int) $d['Mqtt']['Udpinport'] : 0;
-    $aus['autostart'] = !empty($d['Mqtt']['Gatewayautostart']); // NICHT 'Autostart' - den Schluessel gibt es nicht (Fehlerklasse ACTiKamera 1.9.2)
+    $aus['autostart'] = gesund_autostart(isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : null);
     /* Die FASSUNG des MQTT-Gateways, ab Werk 1. Sie entscheidet, was der
      * Anwender eintragen muss: unter V1 jedes Thema von Hand, ab V2
      * erscheint die Themengruppe von selbst in den Subscriptions.
@@ -4338,36 +4340,10 @@ function abfahrt_mqtt_hakenliste($praefix = null)
     return $aus;
 }
 
-/**
- * Nachtwelle N5 (1.6.34): die angehakten Datenpunkte aus config/system/subscriptions.json des MQTT-Gateways V2
- * (Subscriptions[].Id je Thema, Noncached; Form wie Govee gv_mqtt_v2_haken_lage(), MGiSmart mg_v2_abos()). Rein.
- * Rueckgabe array(Thema => Noncached bool), null = keine JSON-Daten; ohne Liste in der Datei: leer (nichts angehakt).
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function abfahrt_mqtt_v2_abos($daten)
 {
-    if (!is_array($daten)) { return null; }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) { $liste = $daten[$s]; break; }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) { $id = trim($e[$k]); break; }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k]) && is_scalar($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-                break;
-            }
-        }
-        $abo[$id] = !empty($abo[$id]) || $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
 /** Nachtwelle N5 (1.6.34): eine Themenliste fuer die Pruefzeile kuerzen - hoechstens $n Eintraege, dann "... (+k)";
@@ -4378,41 +4354,13 @@ function abfahrt_mqtt_v2_kurz(array $l, $n = 8)
     return implode(', ', array_slice($l, 0, $n)) . (count($l) > $n ? ' … (+' . (count($l) - $n) . ')' : '');
 }
 
-/**
- * Nachtwelle N5 (1.6.34): Soll gegen Ist (Rein). Soll ist die Hakenliste abfahrt_mqtt_hakenliste() - dieselbe Liste, die der Reiter "Einbindung in Loxone", Schritt 2 zeigt,
- * mit den Textthemen, die dort stehen (sie haben einen Texteingang; ohne Haken kaemen sie unter V2 nie an). Fehlt ein
- * Thema in den Abos, steht es in fehlt[]; braucht es "Noncached" und hat es nicht, steht es in ohne_nc[].
- * Traegt ein Datenpunkt ohne Noncached-Bedarf "Noncached", steht er in nc_zuviel[] und ist ein Fehler
- * (Hausform wie MGiSmart 1.1.28 mg_v2_haken_abgleich(), Vereinheitlichung 29.10.2026). Je Eintrag $soll:
- * array(thema voll, noncached bool).
- * Rueckgabe array(ok bool, fehlt[], ohne_nc[], angehakt, soll, davon Noncached, nc_zuviel[]).
- */
-function abfahrt_mqtt_v2_abgleich(array $soll, array $abo)
-{
-    $fehlt = array();
-    $ohne = array();
-    $zuviel = array();
-    $da = 0;
-    $n = 0;
-    $nc = 0;
-    foreach ($soll as $e) {
-        $n++;
-        if ($e[1]) { $nc++; }
-        if (!array_key_exists($e[0], $abo)) { $fehlt[] = $e[0]; continue; }
-        $da++;
-        if ($e[1] && !$abo[$e[0]]) { $ohne[] = $e[0]; }
-        elseif (!$e[1] && $abo[$e[0]]) { $zuviel[] = $e[0]; }
-    }
-    return array(!$fehlt && !$ohne && !$zuviel, $fehlt, $ohne, $da, $n, $nc, $zuviel);
-}
-
 /** Nachtwelle N5 (1.6.34): die Hakenliste (abfahrt_mqtt_hakenliste(), EINE Quelle mit dem Reiter Einbindung) als Soll-
- *  Liste des V2-Abgleichs: array(thema voll, noncached). */
+ *  Liste des V2-Abgleichs (gesund_haken_abgleich()): thema, name, noncached. */
 function abfahrt_mqtt_v2_soll($praefix = null)
 {
     $aus = array();
     foreach (abfahrt_mqtt_hakenliste($praefix) as $h) {
-        $aus[] = array($h[0], $h[4] === 'N');
+        $aus[] = array('thema' => $h[0], 'name' => $h[0], 'noncached' => $h[4] === 'N');
     }
     return $aus;
 }
@@ -4437,12 +4385,64 @@ function abfahrt_mqtt_v2_haken_lage(?array $cfg = null)
     if ($abo === null) {
         return array(-1, abfahrt_e(sprintf(abfahrt_t('TEST.A_V2_UNKLAR_DATEI'), 'config/system/subscriptions.json')));
     }
-    list($ok, $fehlt, $ohne, $da, $soll, $nc, $zuviel) = abfahrt_mqtt_v2_abgleich(abfahrt_mqtt_v2_soll($cfg['mqtt_topic']), $abo);
+    $liste = abfahrt_mqtt_v2_soll($cfg['mqtt_topic']);
+    $nc = count(array_filter(array_column($liste, 'noncached')));
+    list($ok, $fehlt, $ohne, $zuviel, $da, $soll) = gesund_haken_abgleich($liste, $abo);
     if ($soll === 0) { return array(-1, abfahrt_e(abfahrt_t('TEST.A_V2_LEER'))); }   // leere Hakenliste: kein Urteil
     if ($ok) { return array(1, abfahrt_e(sprintf(abfahrt_t('TEST.A_V2_OK'), $soll, $nc))); }
     return array(0, abfahrt_e(sprintf(abfahrt_t('TEST.A_V2_FEHLT'), $da, $soll, abfahrt_mqtt_v2_kurz($fehlt),
                                       abfahrt_mqtt_v2_kurz($ohne))
         . ($zuviel ? ' ' . sprintf(abfahrt_t('TEST.A_V2_NC_ZUVIEL'), abfahrt_mqtt_v2_kurz($zuviel)) : '')));
+}
+
+/** Fakten fuer den Healthcheck (gesund.php). Liest nur; Kalenderalter ist das Alter des letzten gelungenen Abrufs. */
+function abfahrt_gesund_lage()
+{
+    $cfg = abfahrt_config();
+    $lage = abfahrt_config_lage();
+    $kaputt = in_array($lage['zustand'], array('kaputt', 'unlesbar'), true);
+    $tmp = abfahrt_tmpdir(false);
+    $kalender = 0;
+    $juengster = -1;
+    $stumm = array();
+    foreach ($cfg['calendars'] as $i => $kal) {
+        $url = trim((string) (isset($kal['url']) ? $kal['url'] : ''));
+        if ($url === '') { continue; }
+        $kalender++;
+        $alt = gesund_dateialter($tmp . '/ics_' . md5($url));
+        if ($alt >= 0 && ($juengster < 0 || $alt < $juengster)) { $juengster = $alt; }
+        if ($alt < 0 || $alt > ABFAHRT_ICS_GNADE) {
+            $name = trim((string) (isset($kal['name']) ? $kal['name'] : ''));
+            $stumm[] = $name !== '' ? $name : sprintf(abfahrt_t('BILD.KALENDER_NR'), $i + 1);
+        }
+    }
+    $fehlt = array_values(array_filter(array($kalender ? '' : abfahrt_t('BILD.T_KALENDER'),
+        trim((string) $cfg['api_key']) === '' ? abfahrt_t('SEITE.L_API_KEY') : '',
+        trim((string) $cfg['home_address']) === '' ? abfahrt_t('SEITE.L_ADRESSE') : '')));
+    $st = abfahrt_stand();
+    $alter = (int) $st['zeit'] > 0 ? max(0, time() - (int) $st['zeit']) : -1;
+    $b = array(gesund_b_konfig($kaputt));
+    if ($kalender) {
+        $b[] = $lauf = gesund_b_alter('LAUF', $alter, 900);
+        $b[] = gesund_b_fehlt($fehlt);
+        if ($lauf === null && !$fehlt && $stumm) {
+            if (count($stumm) === $kalender) { $b[] = gesund_b_alter('ABRUF', $juengster, ABFAHRT_ICS_GNADE); }
+            $b[] = gesund_b_stumm($stumm);
+        }
+        if ($lauf === null && (int) $st['fehler'] === 6) {
+            if (strpos((string) $st['grund_id'], 'HTTP_ZUGANG') !== false) {
+                $b[] = array(4, abfahrt_t('GESUND.SCHLUESSEL'));
+            } elseif (gesund_dateialter($tmp . '/dienst_letzte.txt') > ABFAHRT_ROUTE_GNADE) {
+                $b[] = array(4, abfahrt_t('GESUND.ROUTE'));
+            }
+        }
+    } elseif (!$kaputt) {
+        $b[] = gesund_b_einrichten(gesund_aufzaehlung($fehlt));
+    }
+    if ($lage['abgewiesen']) { $b[] = array(4, sprintf(abfahrt_t('GESUND.UNGUELTIG'), count($lage['abgewiesen']))); }
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => $kalender > 0, 'befunde' => $b, 'gut' => gesund_gut('LAUF', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? abfahrt_mqtt_v2_soll($cfg['mqtt_topic']) : null);
 }
 
 /**

@@ -377,12 +377,12 @@ if ($modus === 'zeile') {
 abfahrt_keine_wurzel_abbruch('abfahrt_dienst.php');
 
 /* Gruppe 18 (1.6.31; F12): waehrend eines Updates (frische Marke von preupgrade.sh) still enden - ohne Ausgabe, ohne
- * Datei. Dieselbe Regel wie bb_marke_liegt() der Bruecke: nur Ziffern, nicht aus der Zukunft, juenger als 3600 s;
- * unlesbar oder aus der Zukunft gilt nicht. Kostet ein bis zwei Lebenszeichen in der Luecke. */
+ * Datei. Dieselbe Regel wie bb_marke_liegt() der Bruecke: nur Ziffern, hoechstens 300 s voraus, juenger als 3600 s;
+ * unlesbar gilt nicht. Kostet ein bis zwei Lebenszeichen in der Luecke. */
 $abf_marke = abfahrt_paths()['lbhome'] . '/data/plugins/' . abfahrt_paths()['plugin'] . '.upgrade_laeuft';
 if (is_file($abf_marke)) {
     $abf_mz = trim((string) @file_get_contents($abf_marke));
-    if (preg_match('/^[0-9]{1,12}\z/', $abf_mz) && (int) $abf_mz <= time() && time() - (int) $abf_mz < 3600) {
+    if (preg_match('/^[0-9]{1,12}\z/', $abf_mz) && (int) $abf_mz <= time() + 300 && time() - (int) $abf_mz < 3600) {
         exit(0);
     }
 }
