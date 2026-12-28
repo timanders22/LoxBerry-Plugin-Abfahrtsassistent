@@ -7288,8 +7288,8 @@ if (!function_exists('abfahrt_meld_block')) {
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (abfahrt_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
- * (abfahrt_meld_will()); der Sender trennt die Wege wieder (abfahrt_meld_nur_ansage()).
+ * eingeschaltet ist, und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will;
+ * der Sender trennt die Wege wieder.
  */
 
 /** Die meldbaren Anlaesse: Name => Beschriftung (dieselben wie die Ansage). */
@@ -7327,36 +7327,10 @@ function abfahrt_meld_bean($cfg = null)
     return $f;
 }
 
-/** Ist irgendein Anlass zur Meldung eingeschaltet? Dann laeuft die Erkennung auch ohne Ausgabeart. */
-function abfahrt_meld_aktiv($cfg = null)
-{
-    return meld_irgendein_an(abfahrt_meld_block($cfg));
-}
-
-/** Will die Ansage ODER die Meldung diesen Anlass? */
-function abfahrt_meld_will($a, $cfg = null)
-{
-    if ($cfg === null) { $cfg = abfahrt_config(); }
-    return abfahrt_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(abfahrt_meld_block($cfg), (string) $a);
-}
-
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function abfahrt_meld_k()
 {
     return (function () { $p = abfahrt_paths(); return array('plugin' => (string) $p['plugin'], 'ordner' => @is_dir($p['data']) ? $p['data'] : abfahrt_tmpdir()) + abfahrt_ansage_k(); })();
-}
-
-/** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
-function abfahrt_meld_nur_ansage(array $l, $cfg = null)
-{
-    if ($cfg === null) { $cfg = abfahrt_config(); }
-    $anl = abfahrt_meld_anlaesse();
-    $aus = array();
-    foreach ($l as $e) {
-        if (is_array($e) && array_key_exists(meld_anlass_von($e), $anl) && !abfahrt_ansage_anlass_sprache(meld_anlass_von($e), $cfg)) { continue; }
-        $aus[] = $e;
-    }
-    return $aus;
 }
 
 /** Die Eintraege an SignalBot melden. Protokoll: eine Zeile, wenn gesendet oder gescheitert (nie der Text). */
